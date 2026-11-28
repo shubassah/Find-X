@@ -1,3 +1,4 @@
+const { createClient } = require('@supabase/supabase-js');
 const express = require('express'), admin = require('firebase-admin'), multer = require('multer'),
   path = require('path'), fs = require('fs'), crypto = require('crypto');
 
@@ -50,18 +51,11 @@ async function saveImage(f) {
   if (!f) return null;
   const name = crypto.randomUUID() + path.extname(f.originalname).toLowerCase();
   if (process.env.SUPABASE_URL) { // cloud object storage (Supabase Storage)
-    const bucket = process.env.SUPABASE_BUCKET || 'post-images', base = process.env.SUPABASE_URL;
-    const r = await fetch(`${base}/storage/v1/object/${bucket}/${name}`, {
-      method: 'POST',
-      headers: {
-  apikey: process.env.SUPABASE_SERVICE_KEY,
-  Authorization: 'Bearer ' + process.env.SUPABASE_SERVICE_KEY,
-  'Content-Type': f.mimetype,
-},
-      body: f.buffer,
-    });
-    if (!r.ok) throw new Error('Image upload failed: ' + await r.text());
-    return `${base}/storage/v1/object/public/${bucket}/${name}`;
+    const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
+    const bucket = process.env.SUPABASE_BUCKET || 'post-images';
+    const { error } = await sb.storage.from(bucket).upload(name, f.buffer, { contentType: f.mimetype });
+    if (error) throw new Error('Image upload failed: ' + error.message);
+    return sb.storage.from(bucket).getPublicUrl(name).data.publicUrl;
   }
   fs.mkdirSync('uploads', { recursive: true }); // local fallback for development
   fs.writeFileSync(path.join('uploads', name), f.buffer);

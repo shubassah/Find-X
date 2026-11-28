@@ -1,7 +1,7 @@
 // Firebase Console > Project settings > General > Your apps > Web app > Config. Paste your values here.
 const firebaseConfig = {
-  apiKey: "AIzaSyBA29BxxG2tJWYUfXXV0sMZptZ1Tk4M6Ag",
-  authDomain: "findx-1fc68.firebaseapp.com",
-  projectId: "findx-1fc68",
-  appId: "1:764075943297:web:6a0a77acaed19caacaf480"
+  apiKey: "AIzaSyAxsbMK288og-628QvE0VxG_pB882W2-6Q",
+  authDomain:  "vibe-login-3f072.firebaseapp.com",
+  projectId:  "vibe-login-3f072",
+  appId: "1:1081118559452:web:f4ff5b02ab13738b283819"
 };

@@ -53,7 +53,11 @@ async function saveImage(f) {
     const bucket = process.env.SUPABASE_BUCKET || 'post-images', base = process.env.SUPABASE_URL;
     const r = await fetch(`${base}/storage/v1/object/${bucket}/${name}`, {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + process.env.SUPABASE_SERVICE_KEY, 'Content-Type': f.mimetype },
+      headers: {
+  apikey: process.env.SUPABASE_SERVICE_KEY,
+  ...(process.env.SUPABASE_SERVICE_KEY.startsWith('eyJ') ? { Authorization: 'Bearer ' + process.env.SUPABASE_SERVICE_KEY } : {}),
+  'Content-Type': f.mimetype,
+},
       body: f.buffer,
     });
     if (!r.ok) throw new Error('Image upload failed: ' + await r.text());

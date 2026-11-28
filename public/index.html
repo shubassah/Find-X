@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="FindX helps communities exchange what they need and have through explainable local matching." />
+  <title>FindX — Community exchange</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=DM+Mono:wght@400;500&display=swap" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="/firebase-config.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">F</div><div><strong>find<span>x</span></strong><small>community exchange</small></div></div>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="nav-list" aria-label="Main navigation">
+        <button class="nav-item active" data-view="overview"><span class="nav-icon">⌂</span> Overview</button>
+        <button class="nav-item" data-view="discover"><span class="nav-icon">⌕</span> Discover</button>
+        <button class="nav-item" data-view="matches"><span class="nav-icon">✦</span> Matched for you <b class="nav-badge" id="badge-matches">0</b></button>
+        <button class="nav-item" data-view="messages"><span class="nav-icon">▱</span> Messages <b class="nav-badge muted" id="badge-messages">0</b></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="cloud-card"><div class="cloud-dot"></div><div><strong>Cloud sync on</strong><small>Your community data is backed up</small></div></div>
+        <button class="profile-mini"><div class="avatar avatar-green" id="prof-av">?</div><div><strong id="prof-name">Guest</strong><small id="prof-sub">Click to log in</small></div><span>···</span></button>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar"><div class="mobile-brand"><div class="brand-mark">F</div><strong>find<span>x</span></strong></div><div class="topbar-actions"><button class="icon-button" title="Notifications">♢<i></i></button><button class="avatar avatar-green" id="top-av">?</button></div></header>
+      <div class="page-content">
+        <section class="hero-row"><div><p class="eyebrow" id="eyebrow"></p><h1 id="greet"></h1><p class="subhead">Small actions make a useful neighborhood. See what your community needs today.</p></div><div class="hero-visual" aria-label="Interactive community pulse"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="pulse-core"><span>✦</span><small>LIVE<br>LOCAL</small></div><div class="orbit-chip chip-top" id="chip-matches">0 matches</div><div class="orbit-chip chip-bottom">5 km radius</div></div><div class="hero-actions"><button class="primary-btn" id="new-post"><span>＋</span> Create a post</button><small>Photo optional</small></div></section>
+
+        <div class="view" id="overview-view">
+          <section class="stats-grid">
+            <article class="stat-card"><div class="stat-label">OPEN NEEDS <span class="stat-icon coral">↗</span></div><div class="stat-value" id="st-needs">0</div><div class="stat-meta">open right now</div></article>
+            <article class="stat-card"><div class="stat-label">COMMUNITY OFFERS <span class="stat-icon blue">♧</span></div><div class="stat-value" id="st-offers">0</div><div class="stat-meta">open right now</div></article>
+            <article class="stat-card"><div class="stat-label">YOUR MATCHES <span class="stat-icon yellow">✦</span></div><div class="stat-value" id="st-matches">0</div><div class="stat-meta">across your open posts</div></article>
+            <article class="stat-card"><div class="stat-label">YOUR OPEN POSTS <span class="stat-icon green">♥</span></div><div class="stat-value" id="st-mine">0</div><div class="stat-meta">log in to post</div></article>
+          </section>
+
+          <section class="content-grid">
+            <div class="panel posts-panel"><div class="panel-heading"><div><h2>Community board</h2><p>Recent needs and offers near you</p></div><button class="text-btn" data-view="discover">View all <span>→</span></button></div>
+              <div class="board-tabs"><button class="tab active" data-filter="ALL">All posts <b id="tc-all">0</b></button><button class="tab" data-filter="NEED">I need <b id="tc-need">0</b></button><button class="tab" data-filter="HAVE">I have <b id="tc-have">0</b></button></div>
+              <div class="post-list" id="post-list"></div>
+            </div>
+            <div class="right-column"><section class="panel match-panel"><div class="panel-heading"><div><h2>Best matches</h2><p>Based on your activity</p></div><span class="sparkle">✦</span></div><div id="match-list"></div><button class="outline-btn full" data-view="matches">See all matches <span>→</span></button></section>
+              </div>
+          </section></div>
+
+        <section class="view hidden" id="discover-view"><div class="section-header"><div><p class="eyebrow">COMMUNITY BOARD</p><h2>Discover nearby posts</h2><p>Find a useful way to give or get help.</p></div><button class="primary-btn" id="new-post-2">＋ Create a post</button></div><div class="discover-toolbar"><div class="search-box"><span>⌕</span><input id="search" placeholder="Search posts, categories, or keywords" /></div><select id="category"></select><button class="filter-btn" id="near-btn">⌖ Within 5 km</button></div><div class="discover-grid" id="discover-list"></div></section>
+        <section class="view hidden" id="matches-view"><div class="section-header"><div><p class="eyebrow">SMART MATCHING</p><h2>Matched for you</h2><p>Every score is explainable: category, keywords, and distance.</p></div><div class="match-summary"><strong id="ms-count">0</strong><span>active matches</span></div></div><div class="match-explainer"><span class="sparkle">✦</span><div><strong>How FindX matches</strong><p>We compare opposite post types using 40% category, 40% keyword overlap, and 20% distance.</p></div></div><div class="discover-grid" id="all-match-list"></div></section>
+        <section class="view hidden" id="messages-view"><div class="section-header"><div><p class="eyebrow">INBOX</p><h2>Messages</h2><p>Keep the helpful conversations moving.</p></div></div><div class="messages-panel panel" id="message-list"></div></section>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast"></div>
+  <div class="modal-backdrop hidden" id="modal"><div class="modal"><button class="modal-close" id="close-modal">×</button><p class="eyebrow">NEW COMMUNITY POST</p><h2>What can we find for you?</h2><div class="type-toggle" id="type-toggle"><button class="active" data-t="NEED">I need</button><button data-t="HAVE">I have</button></div><label>Title<input id="new-title" placeholder="e.g. Looking for a ladder this weekend" /></label><label>Category<select id="new-cat"></select></label><label>Details<textarea id="new-desc" placeholder="Add a little context to help the right person find you..."></textarea></label><div class="photo-label">PRODUCT PHOTO <span>OPTIONAL</span></div><div class="photo-drop" id="photo-drop"><input id="photo-input" type="file" accept="image/png,image/jpeg,image/webp" /><div class="photo-icon">⌁</div><div><strong>Add a product photo</strong><small>Click here or drag an image · JPG, PNG, WebP up to 5 MB</small></div><div class="photo-preview hidden" id="photo-preview"><img alt="Selected product preview" /><button type="button" id="remove-photo">×</button></div></div><button class="primary-btn full" id="publish">Publish post</button></div></div>
+  <div class="modal-backdrop hidden" id="auth-modal"><div class="modal">
+    <button class="modal-close" data-close>×</button>
+
+    <!-- LOG IN (front page: only the Log in button) -->
+    <div id="auth-login" class="auth-view">
+      <p class="eyebrow">WELCOME BACK</p><h2>Log in</h2>
+      <div class="auth-notice hidden" id="l-notice"></div>
+      <label>Email<input id="l-email" type="email" autocomplete="email" /></label>
+      <label>Password<span class="pass-wrap"><input id="l-pass" type="password" autocomplete="current-password" /><button type="button" class="eye" data-eye="l-pass">Show</button></span></label>
+      <div class="auth-row"><button type="button" class="link-btn" id="go-forgot">Forgot password?</button></div>
+      <button class="primary-btn full" id="a-login">Log in</button>
+      <button class="outline-btn full hidden" id="a-resend">Resend verification email</button>
+      <p class="auth-switch" id="l-switch">Don't have an account? <button type="button" class="link-btn" id="go-signup">Sign up</button></p>
+      <p class="auth-switch hidden" id="l-restart">Wrong email? <button type="button" class="link-btn" id="a-restart">Start over</button></p>
+    </div>
+
+    <!-- SIGN UP -->
+    <div id="auth-signup" class="auth-view hidden">
+      <p class="eyebrow">NEW HERE</p><h2>Create your account</h2>
+      <label>Name<input id="s-name" autocomplete="name" /></label>
+      <label>Email<input id="s-email" type="email" autocomplete="email" /></label>
+      <label>Password (at least 8 characters)<span class="pass-wrap"><input id="s-pass" type="password" autocomplete="new-password" /><button type="button" class="eye" data-eye="s-pass">Show</button></span></label>
+      <button class="primary-btn full" id="a-register">Create account</button>
+      <p class="auth-switch">Already have an account? <button type="button" class="link-btn" id="go-login">Log in</button></p>
+    </div>
+
+    <!-- FORGOT PASSWORD -->
+    <div id="auth-forgot" class="auth-view hidden">
+      <p class="eyebrow">RESET</p><h2>Forgot your password?</h2>
+      <p class="auth-help">Enter your email and we'll send you a link to choose a new password.</p>
+      <label>Email<input id="f-email" type="email" autocomplete="email" /></label>
+      <button class="primary-btn full" id="a-reset">Send reset link</button>
+      <p class="auth-switch"><button type="button" class="link-btn" id="go-login-2">← Back to log in</button></p>
+    </div>
+  </div></div>
+  <div class="modal-backdrop hidden" id="msg-modal"><div class="modal"><button class="modal-close" data-close>×</button><p class="eyebrow">MESSAGE</p><h2 id="msg-title">Send a message</h2>
+    <label>Your message<textarea id="msg-text" placeholder="Hi! I can help with this..."></textarea></label><button class="primary-btn full" id="msg-send">Send message</button></div></div>
+  <script src="/app.js"></script>
+</body>
+</html>

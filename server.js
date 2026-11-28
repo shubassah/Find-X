@@ -3,6 +3,8 @@ const express = require('express'), admin = require('firebase-admin'), multer = 
   path = require('path'), fs = require('fs'), crypto = require('crypto');
 
 admin.initializeApp(); // Cloud Run: automatic. Local: set GOOGLE_APPLICATION_CREDENTIALS to your key file.
+const k = process.env.SUPABASE_SERVICE_KEY || '';
+console.log('Supabase key check -> starts:', k.slice(0, 12), '| length:', k.length, '| url:', process.env.SUPABASE_URL);
 const db = admin.firestore();
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5e6 } });

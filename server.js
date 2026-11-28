@@ -55,7 +55,7 @@ async function saveImage(f) {
       method: 'POST',
       headers: {
   apikey: process.env.SUPABASE_SERVICE_KEY,
-  ...(process.env.SUPABASE_SERVICE_KEY.startsWith('eyJ') ? { Authorization: 'Bearer ' + process.env.SUPABASE_SERVICE_KEY } : {}),
+  Authorization: 'Bearer ' + process.env.SUPABASE_SERVICE_KEY,
   'Content-Type': f.mimetype,
 },
       body: f.buffer,

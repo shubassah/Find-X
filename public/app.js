@@ -254,10 +254,109 @@ function renderDiscover() {
   const list = S.posts.filter(p => (c === 'ALL' || p.category === c) && (p.title + ' ' + p.description + ' ' + p.category).toLowerCase().includes(q));
   $('#discover-list').innerHTML = list.map(card).join('') || '<p style="color:#8d9991">Nothing found. Try another keyword or clear the filters.</p>';
 }
+// ---------- messenger-style inbox: conversations on the left, full chat history on the right ----------
+let activeChat = null;                                   // key of the open conversation: post id + other person id
+const chatKey = m => m.post_id + '|' + m.other_id;
+const isMobile = () => window.matchMedia('(max-width:760px)').matches;
+const sameDay = (a, b) => a.toDateString() === b.toDateString();
+const clock = iso => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+function dayLabel(iso) {
+  const d = new Date(iso), t = new Date(), y = new Date(); y.setDate(t.getDate() - 1);
+  return sameDay(d, t) ? 'Today' : sameDay(d, y) ? 'Yesterday' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+const listTime = iso => sameDay(new Date(iso), new Date()) ? clock(iso) : new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+
+document.head.insertAdjacentHTML('beforeend', `<style>
+#message-list{overflow:hidden}
+.chat-app{display:grid;grid-template-columns:310px 1fr;height:min(660px,calc(100vh - 230px));min-height:440px}
+.chat-list{border-right:1px solid var(--line);overflow-y:auto}
+.chat-item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:15px 18px;border-bottom:1px solid #edf0ed}
+.chat-item:hover{background:#f6f9f6}.chat-item.active{background:var(--green-2)}
+.chat-item .avatar{width:38px;height:38px;font-size:11px}
+.chat-item-copy{flex:1;min-width:0}.chat-item-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.chat-item-top strong{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.chat-item-top time{font:9px 'DM Mono';color:#a0aaa3;flex:none}
+.chat-item-post{display:block;font-size:10px;color:var(--green);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-item-last{display:block;font-size:11px;color:#89958d;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-pane{display:flex;flex-direction:column;min-width:0;min-height:0;background:#fbfcfa}
+.chat-head{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:#fff}
+.chat-head strong{font-size:13px;display:block}.chat-head small{font-size:10px;color:var(--muted);display:block;margin-top:3px}
+.chat-back{display:none;font-size:22px;color:var(--green);padding:0 6px 0 0}
+.chat-scroll{flex:1;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:6px}
+.chat-empty{margin:auto;color:#8d9991;font-size:12px;text-align:center;padding:20px}
+.chat-day{align-self:center;font:10px 'DM Mono';color:#8c9990;background:#eef2ee;border-radius:20px;padding:4px 12px;margin:12px 0 6px}
+.bub-row{display:flex}.bub-row.mine{justify-content:flex-end}
+.bub{max-width:min(70%,460px);padding:9px 13px 7px;border-radius:16px;background:#fff;border:1px solid var(--line);border-bottom-left-radius:4px}
+.bub-row.mine .bub{background:var(--green);color:#fff;border-color:var(--green);border-radius:16px;border-bottom-right-radius:4px}
+.bub-text{font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.bub-meta{font:9px 'DM Mono';opacity:.7;margin-top:4px;text-align:right}
+.bub-del{font:inherit;text-decoration:underline;opacity:.9}.bub-del:hover{opacity:1}
+.chat-compose{display:flex;gap:10px;align-items:flex-end;padding:12px 16px;border-top:1px solid var(--line);background:#fff}
+.chat-compose textarea{flex:1;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;outline:0;resize:none;max-height:110px}
+.chat-compose textarea:focus{border-color:var(--green)}
+@media(max-width:760px){
+.chat-app{grid-template-columns:1fr;height:calc(100vh - 210px)}
+.chat-pane{display:none}.chat-open .chat-list{display:none}.chat-open .chat-pane{display:flex}.chat-back{display:block}
+.bub{max-width:82%}}
+</style>`);
+
+// groups the loaded messages into one conversation per person per post
+function chats() {
+  const g = new Map();
+  S.inbox.forEach(m => {
+    const k = chatKey(m);
+    if (!g.has(k)) g.set(k, { key: k, post_id: m.post_id, post_title: m.post_title, other_id: m.other_id, msgs: [] });
+    g.get(k).msgs.push(m);
+  });
+  g.forEach(c => { c.msgs.sort((a, b) => a.created_at.localeCompare(b.created_at)); c.last = c.msgs[c.msgs.length - 1]; c.other = c.last.other_name || 'User'; });
+  return [...g.values()].sort((a, b) => b.last.created_at.localeCompare(a.last.created_at));
+}
+function buildInbox() {
+  $('#message-list').innerHTML = `<div class="chat-app"><aside class="chat-list" id="chat-list"></aside>
+    <section class="chat-pane"><header class="chat-head" id="chat-head"></header><div class="chat-scroll" id="chat-scroll"></div>
+    <div class="chat-compose" id="chat-compose"><textarea id="chat-input" rows="1" maxlength="1000" placeholder="Type a message…"></textarea><button class="primary-btn" id="chat-send">Send</button></div></section></div>`;
+  $('#chat-list').onclick = e => { const i = e.target.closest('[data-chat]'); if (i) { activeChat = i.dataset.chat; renderInbox(); } };
+  $('#chat-head').onclick = e => { if (e.target.closest('.chat-back')) { activeChat = null; renderInbox(); } };
+  $('#chat-send').onclick = sendChat;
+  $('#chat-input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } });
+}
+async function sendChat() {
+  const c = chats().find(x => x.key === activeChat), box = $('#chat-input'), btn = $('#chat-send'), text = box.value.trim();
+  if (!c || !text || btn.disabled) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/posts/${c.post_id}/messages`, { method: 'POST', json: { text, to: c.other_id } });
+    box.value = ''; await loadInbox();
+  } catch {} finally { btn.disabled = false; box.focus(); }
+}
 function renderInbox() {
-  $('#message-list').innerHTML = S.inbox.map(m => `<div class="message-row ${m.sender_id !== S.user.id ? 'unread' : ''}">${avatar(m.sender)}<div class="message-copy"><strong>${m.sender_id === S.user.id ? 'You' : esc(m.sender)}</strong><p>${esc(m.text)} · re: ${esc(m.post_title)}</p></div>
-    ${m.sender_id !== S.user.id ? `<button class="outline-btn" data-contact="${esc(m.post_id)}" data-to="${esc(m.sender_id)}" data-title="${esc(m.post_title)}">Reply</button>` : ''}<button class="outline-btn" data-delmsg="${esc(m.id)}">Delete</button><time>${new Date(m.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time></div>`).join('')
-    || '<div class="message-row"><div class="message-copy"><p>No messages yet. Use Contact on a post to start one.</p></div></div>';
+  if (!$('#chat-list')) buildInbox();
+  const list = chats();
+  if (!list.some(c => c.key === activeChat)) activeChat = isMobile() ? null : (list[0] ? list[0].key : null);
+  const cur = list.find(c => c.key === activeChat);
+  $('#message-list').classList.toggle('chat-open', !!cur);
+
+  $('#chat-list').innerHTML = list.map(c => `<button class="chat-item ${c.key === activeChat ? 'active' : ''}" data-chat="${esc(c.key)}">${avatar(c.other)}
+    <div class="chat-item-copy"><div class="chat-item-top"><strong>${esc(c.other)}</strong><time>${listTime(c.last.created_at)}</time></div>
+    <span class="chat-item-post">re: ${esc(c.post_title)}</span><span class="chat-item-last">${c.last.sender_id === S.user.id ? 'You: ' : ''}${esc(c.last.text)}</span></div></button>`).join('')
+    || '<p class="chat-empty">No messages yet. Use Contact on a post to start one.</p>';
+
+  $('#chat-compose').classList.toggle('hidden', !cur);
+  $('#chat-head').classList.toggle('hidden', !cur);
+  const sc = $('#chat-scroll');
+  if (!cur) { sc.innerHTML = '<p class="chat-empty">Select a conversation to see your messages.</p>'; sc.dataset.key = ''; return; }
+  $('#chat-head').innerHTML = `<button class="chat-back" aria-label="Back to conversations">‹</button>${avatar(cur.other)}<div><strong>${esc(cur.other)}</strong><small>re: ${esc(cur.post_title)}</small></div>`;
+
+  // keep the reader's place: jump to the newest message when a chat is opened or they are already at the bottom
+  const stick = sc.dataset.key !== cur.key || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60, prev = sc.scrollTop;
+  let day = '';
+  sc.innerHTML = cur.msgs.map(m => {
+    const mine = m.sender_id === S.user.id, label = dayLabel(m.created_at);
+    const sep = label !== day ? `<div class="chat-day">${esc(label)}</div>` : ''; day = label;
+    return sep + `<div class="bub-row ${mine ? 'mine' : 'theirs'}"><div class="bub"><div class="bub-text">${esc(m.text)}</div>
+      <div class="bub-meta">${clock(m.created_at)} · <button class="bub-del" data-delmsg="${esc(m.id)}">Delete</button></div></div></div>`;
+  }).join('');
+  sc.dataset.key = cur.key;
+  sc.scrollTop = stick ? sc.scrollHeight : prev;
 }
 function renderAll() {
   const n = t => S.posts.filter(p => p.type === t).length;
@@ -288,6 +387,7 @@ document.addEventListener('click', async e => {
 $('#msg-send').onclick = async () => {
   const text = $('#msg-text').value.trim(); if (!text) return toast('Write a message first');
   await api(`/api/posts/${S.msgTo.post}/messages`, { method: 'POST', json: { text, to: S.msgTo.to } });
+  activeChat = S.msgTo.post + '|' + S.msgTo.to;   // open this conversation next time Messages is shown
   close('#msg-modal'); toast('Message sent'); loadInbox();
 };
 ['#new-post', '#new-post-2'].forEach(id => $(id).onclick = () => { if (!needLogin()) open('#modal'); });

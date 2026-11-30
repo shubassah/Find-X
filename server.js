@@ -169,7 +169,7 @@ app.post('/api/posts/:id/messages', auth, wrap(async (req, res) => {
   }
   await db.collection('messages').add({
     post_id: d.id, post_title: d.data().title, sender_id: req.user.id, sender: req.user.name,
-    receiver_id: receiver, text, created_at: new Date().toISOString(),
+    receiver_id: receiver, text, hidden_for: [], created_at: new Date().toISOString(),
   });
   res.json({ ok: true });
 }));
@@ -180,13 +180,19 @@ app.get('/api/messages', auth, wrap(async (req, res) => {
   ]);
   const map = new Map();
   [...a.docs, ...b.docs].forEach(d => map.set(d.id, { id: d.id, ...d.data() }));
+  for (const [id, m] of map) if ((m.hidden_for || []).includes(req.user.id)) map.delete(id);   // messages this user deleted
   res.json([...map.values()].sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 100));
 }));
 
+// Deleting a message hides it for the current user only. The other person still sees it.
+// Once both people have deleted it, the record itself is removed.
 app.delete('/api/messages/:id', auth, wrap(async (req, res) => {
   const ref = db.collection('messages').doc(req.params.id), d = await ref.get();
   if (!d.exists || ![d.data().sender_id, d.data().receiver_id].includes(req.user.id)) return res.status(403).json({ error: 'Not your message' });
-  await ref.delete(); res.json({ ok: true });
+  const m = d.data(), hidden = [...new Set([...(m.hidden_for || []), req.user.id])];
+  if (hidden.includes(m.sender_id) && hidden.includes(m.receiver_id)) await ref.delete();
+  else await ref.update({ hidden_for: hidden });
+  res.json({ ok: true });
 }));
 
 app.get('/health', (_, res) => res.send('ok'));

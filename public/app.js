@@ -201,8 +201,31 @@ async function refresh() {
 async function loadInbox(quiet) {
   S.inbox = S.user ? await api('/api/messages').catch(() => []) : [];
   $('#badge-messages').textContent = S.inbox.filter(m => m.sender_id !== S.user?.id).length;
-  if (!quiet) renderInbox();
+  checkNewMessages();
+  if (S.user && (!quiet || !$('#messages-view').classList.contains('hidden'))) renderInbox();
 }
+
+// ---------- new message bubble ----------
+let seenMsgs = null;   // ids of messages already known; null until the first load after login
+function checkNewMessages() {
+  if (!S.user) { seenMsgs = null; return; }
+  const got = S.inbox.filter(m => m.sender_id !== S.user.id);
+  if (seenMsgs === null) { seenMsgs = new Set(got.map(m => m.id)); return; }   // first load: don't alert for old messages
+  const fresh = got.filter(m => !seenMsgs.has(m.id));
+  fresh.forEach(m => seenMsgs.add(m.id));
+  if (fresh.length) bubble(fresh.length === 1 ? `${fresh[0].sender}: ${fresh[0].text}` : `${fresh.length} new messages`);
+}
+function bubble(text) {
+  const old = $('#msg-bubble'); if (old) old.remove();
+  const b = document.createElement('div');
+  b.id = 'msg-bubble';
+  b.style.cssText = 'position:fixed;right:24px;bottom:90px;max-width:300px;padding:12px 16px;border-radius:16px;background:#2d6a4f;color:#fff;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);cursor:pointer;z-index:9999';
+  b.innerHTML = '<strong style="display:block;font-size:12px;opacity:.8">New message</strong>' + esc(text.length > 90 ? text.slice(0, 90) + '…' : text);
+  b.onclick = () => { show('messages'); b.remove(); };
+  document.body.appendChild(b);
+  setTimeout(() => b.remove(), 8000);
+}
+setInterval(() => { if (S.user && !document.hidden) loadInbox(true); }, 20000);   // check for new messages every 20 s
 
 // ---------- render ----------
 function postItem(p) {

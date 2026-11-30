@@ -1,10 +1,7 @@
-const { createClient } = require('@supabase/supabase-js');
 const express = require('express'), admin = require('firebase-admin'), multer = require('multer'),
   path = require('path'), fs = require('fs'), crypto = require('crypto');
 
 admin.initializeApp(); // Cloud Run: automatic. Local: set GOOGLE_APPLICATION_CREDENTIALS to your key file.
-const k = process.env.SUPABASE_SERVICE_KEY || '';
-console.log('Supabase key check -> starts:', k.slice(0, 12), '| length:', k.length, '| url:', process.env.SUPABASE_URL);
 const db = admin.firestore();
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5e6 } });
@@ -53,15 +50,46 @@ async function saveImage(f) {
   if (!f) return null;
   const name = crypto.randomUUID() + path.extname(f.originalname).toLowerCase();
   if (process.env.SUPABASE_URL) { // cloud object storage (Supabase Storage)
-    const sb = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY, { auth: { persistSession: false } });
-    const bucket = process.env.SUPABASE_BUCKET || 'post-images';
-    const { error } = await sb.storage.from(bucket).upload(name, f.buffer, { contentType: f.mimetype });
-    if (error) throw new Error('Image upload failed: ' + error.message);
-    return sb.storage.from(bucket).getPublicUrl(name).data.publicUrl;
+    const bucket = process.env.SUPABASE_BUCKET || 'post-images', base = process.env.SUPABASE_URL;
+    const r = await fetch(`${base}/storage/v1/object/${bucket}/${name}`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + process.env.SUPABASE_SERVICE_KEY, 'Content-Type': f.mimetype },
+      body: f.buffer,
+    });
+    if (!r.ok) throw new Error('Image upload failed: ' + await r.text());
+    return `${base}/storage/v1/object/public/${bucket}/${name}`;
   }
   fs.mkdirSync('uploads', { recursive: true }); // local fallback for development
   fs.writeFileSync(path.join('uploads', name), f.buffer);
   return '/uploads/' + name;
+}
+
+// Removes a stored photo (Supabase or local fallback). Never throws: a failed clean-up must not block deleting the post.
+async function deleteImage(url) {
+  if (!url) return;
+  try {
+    if (process.env.SUPABASE_URL) {
+      const bucket = process.env.SUPABASE_BUCKET || 'post-images', base = process.env.SUPABASE_URL;
+      const prefix = `${base}/storage/v1/object/public/${bucket}/`;
+      if (url.startsWith(prefix)) {
+        const r = await fetch(`${base}/storage/v1/object/${bucket}/${url.slice(prefix.length)}`, {
+          method: 'DELETE', headers: { Authorization: 'Bearer ' + process.env.SUPABASE_SERVICE_KEY },
+        });
+        if (!r.ok) console.error('Image delete failed:', r.status, await r.text());
+        return;
+      }
+    }
+    if (url.startsWith('/uploads/')) fs.unlink(path.join('uploads', path.basename(url)), () => {});
+  } catch (e) { console.error('Image delete error:', e.message); }
+}
+// Deletes every message that belongs to a post (Firestore allows 500 writes per batch).
+async function deleteMessagesOf(postId) {
+  const snap = await db.collection('messages').where('post_id', '==', postId).get();
+  for (let i = 0; i < snap.docs.length; i += 400) {
+    const batch = db.batch();
+    snap.docs.slice(i, i + 400).forEach(d => batch.delete(d.ref));
+    await batch.commit();
+  }
 }
 
 // ---------- posts (Firestore collection: posts) ----------
@@ -109,6 +137,9 @@ app.patch('/api/posts/:id/status', auth, wrap(async (req, res) => {
 }));
 app.delete('/api/posts/:id', auth, wrap(async (req, res) => {
   const ref = await ownPost(req, res); if (!ref) return;
+  const post = (await ref.get()).data();
+  await deleteImage(post.image_url);        // remove the photo from storage
+  await deleteMessagesOf(ref.id);           // remove all messages about this post
   await ref.delete(); res.json({ ok: true });
 }));
 app.get('/api/posts/:id/matches', wrap(async (req, res) => {
@@ -125,10 +156,20 @@ app.get('/api/posts/:id/matches', wrap(async (req, res) => {
 // ---------- messages (Firestore collection: messages) ----------
 app.post('/api/posts/:id/messages', auth, wrap(async (req, res) => {
   const d = await db.collection('posts').doc(req.params.id).get();
-  if (!d.exists || !req.body.text) return res.status(400).json({ error: 'Message text is required' });
+  const text = String(req.body.text || '').trim();
+  if (!d.exists || !text) return res.status(400).json({ error: 'Message text is required' });
+  if (text.length > 1000) return res.status(400).json({ error: 'Message is too long (max 1000 characters)' });
+  const owner = d.data().user_id;
+  let receiver = owner;                     // anyone else always writes to the post owner
+  if (req.user.id === owner) {              // the owner may only reply to someone who messaged them about this post
+    const to = req.body.to;
+    const prior = to ? await db.collection('messages').where('post_id', '==', d.id).where('sender_id', '==', to).get() : { docs: [] };
+    if (!prior.docs.some(m => m.data().receiver_id === owner)) return res.status(400).json({ error: 'You can only reply to someone who contacted you about this post' });
+    receiver = to;
+  }
   await db.collection('messages').add({
     post_id: d.id, post_title: d.data().title, sender_id: req.user.id, sender: req.user.name,
-    receiver_id: req.body.to || d.data().user_id, text: req.body.text, created_at: new Date().toISOString(),
+    receiver_id: receiver, text, created_at: new Date().toISOString(),
   });
   res.json({ ok: true });
 }));
@@ -140,6 +181,12 @@ app.get('/api/messages', auth, wrap(async (req, res) => {
   const map = new Map();
   [...a.docs, ...b.docs].forEach(d => map.set(d.id, { id: d.id, ...d.data() }));
   res.json([...map.values()].sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 100));
+}));
+
+app.delete('/api/messages/:id', auth, wrap(async (req, res) => {
+  const ref = db.collection('messages').doc(req.params.id), d = await ref.get();
+  if (!d.exists || ![d.data().sender_id, d.data().receiver_id].includes(req.user.id)) return res.status(403).json({ error: 'Not your message' });
+  await ref.delete(); res.json({ ok: true });
 }));
 
 app.get('/health', (_, res) => res.send('ok'));

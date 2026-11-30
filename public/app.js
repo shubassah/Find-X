@@ -191,10 +191,7 @@ async function refresh() {
   if (S.here) { p.set('lat', S.here.lat); p.set('lng', S.here.lng); if (S.near) p.set('radius', 5); }
   S.posts = await api('/api/posts?' + p).catch(() => []);
   S.mine = S.user ? await api('/api/posts?mine=1').catch(() => []) : [];
-  const open_ = S.mine.filter(x => x.status === 'OPEN').slice(0, 10);
-  const lists = await Promise.all(open_.map(x => api(`/api/posts/${x.id}/matches`).then(m => m.map(y => ({ ...y, for_title: x.title }))).catch(() => [])));
-  const seen = new Set();
-  S.matches = lists.flat().filter(m => !seen.has(m.id) && seen.add(m.id)).sort((a, b) => b.score - a.score);
+  S.matches = S.user ? await api('/api/matches').catch(() => []) : [];   // one request for all of the user's posts
   if (S.user) loadInbox(true);
   renderAll();
 }
@@ -225,7 +222,15 @@ function bubble(text) {
   document.body.appendChild(b);
   setTimeout(() => b.remove(), 8000);
 }
-setInterval(() => { if (S.user && !document.hidden) loadInbox(true); }, 20000);   // check for new messages every 20 s
+// Every 20 s ask the server for the number of received messages (about 1 database read). The whole inbox is loaded only when that number changes.
+let lastMsgN = null;
+async function pollMessages() {
+  if (!S.user) { lastMsgN = null; return; }
+  if (document.hidden) return;
+  let r; try { r = await api('/api/messages/count'); } catch { return; }
+  if (r.n === null || r.n !== lastMsgN) { lastMsgN = r.n; loadInbox(true); }
+}
+setInterval(pollMessages, 20000);
 
 // ---------- render ----------
 function postItem(p) {
@@ -329,6 +334,7 @@ async function sendChat() {
   } catch {} finally { btn.disabled = false; box.focus(); }
 }
 function renderInbox() {
+  if (!S.user) return;
   if (!$('#chat-list')) buildInbox();
   const list = chats();
   if (!list.some(c => c.key === activeChat)) activeChat = isMobile() ? null : (list[0] ? list[0].key : null);

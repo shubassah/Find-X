@@ -233,7 +233,7 @@ function renderDiscover() {
 }
 function renderInbox() {
   $('#message-list').innerHTML = S.inbox.map(m => `<div class="message-row ${m.sender_id !== S.user.id ? 'unread' : ''}">${avatar(m.sender)}<div class="message-copy"><strong>${m.sender_id === S.user.id ? 'You' : esc(m.sender)}</strong><p>${esc(m.text)} · re: ${esc(m.post_title)}</p></div>
-    ${m.sender_id !== S.user.id ? `<button class="outline-btn" data-contact="${esc(m.post_id)}" data-to="${esc(m.sender_id)}" data-title="${esc(m.post_title)}">Reply</button>` : ''}<time>${new Date(m.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time></div>`).join('')
+    ${m.sender_id !== S.user.id ? `<button class="outline-btn" data-contact="${esc(m.post_id)}" data-to="${esc(m.sender_id)}" data-title="${esc(m.post_title)}">Reply</button>` : ''}<button class="outline-btn" data-delmsg="${esc(m.id)}">Delete</button><time>${new Date(m.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time></div>`).join('')
     || '<div class="message-row"><div class="message-copy"><p>No messages yet. Use Contact on a post to start one.</p></div></div>';
 }
 function renderAll() {
@@ -250,10 +250,12 @@ function renderAll() {
 
 // ---------- actions ----------
 document.addEventListener('click', async e => {
+  const dm = e.target.closest('[data-delmsg]');
+  if (dm) { if (confirm('Delete this message for both of you?')) { await api('/api/messages/' + dm.dataset.delmsg, { method: 'DELETE' }); loadInbox(); } return; }
   const c = e.target.closest('[data-contact]'), s = e.target.closest('[data-status]'), d = e.target.closest('[data-del]'), pi = e.target.closest('.post-item');
   if (c) { if (needLogin()) return; S.msgTo = { post: c.dataset.contact, to: c.dataset.to }; $('#msg-title').textContent = 'Re: ' + c.dataset.title; $('#msg-text').value = ''; open('#msg-modal'); }
   else if (s) { await api(`/api/posts/${s.dataset.id}/status`, { method: 'PATCH', json: { status: s.dataset.status } }); toast('Post marked ' + s.dataset.status.toLowerCase()); refresh(); }
-  else if (d && confirm('Delete this post?')) { await api('/api/posts/' + d.dataset.del, { method: 'DELETE' }); refresh(); }
+  else if (d && confirm('Delete this post? Its photo and all messages about it will be deleted too.')) { await api('/api/posts/' + d.dataset.del, { method: 'DELETE' }); refresh(); }
   else if (pi) {
     const p = S.posts.find(x => x.id === pi.dataset.id);
     if (!p || (S.user && p.user_id === S.user.id) || needLogin()) return;

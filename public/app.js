@@ -239,7 +239,7 @@ function card(p) {
     <h3>${esc(p.title)}</h3><p>${esc(p.description || p.category)}${p.for_title ? `<br><em>Matches your post: ${esc(p.for_title)}</em>` : ''}</p>
     <div class="card-footer">${avatar(p.owner)}<span>${esc(p.owner)} · ${esc(p.category)}</span>
     <span style="margin-left:auto;display:flex;gap:6px">${mine
-      ? ['RESOLVED', 'UNAVAILABLE', 'COMPLETED'].map(s => `<button class="outline-btn" data-status="${s}" data-id="${esc(p.id)}">${s[0] + s.slice(1).toLowerCase()}</button>`).join('') + `<button class="outline-btn" data-del="${esc(p.id)}">Delete</button>`
+      ? `<button class="outline-btn" data-status="COMPLETED" data-id="${esc(p.id)}">Mark as done</button>` + `<button class="outline-btn" data-del="${esc(p.id)}">Delete</button>`
       : `<button class="outline-btn" data-contact="${esc(p.id)}" data-to="${esc(p.user_id)}" data-title="${esc(p.title)}">Contact</button>`}</span></div></article>`;
 }
 function matchRow(m) {
@@ -277,7 +277,7 @@ document.addEventListener('click', async e => {
   if (dm) { if (confirm('Delete this message from your inbox? The other person will still see it.')) { await api('/api/messages/' + dm.dataset.delmsg, { method: 'DELETE' }); loadInbox(); } return; }
   const c = e.target.closest('[data-contact]'), s = e.target.closest('[data-status]'), d = e.target.closest('[data-del]'), pi = e.target.closest('.post-item');
   if (c) { if (needLogin()) return; S.msgTo = { post: c.dataset.contact, to: c.dataset.to }; $('#msg-title').textContent = 'Re: ' + c.dataset.title; $('#msg-text').value = ''; open('#msg-modal'); }
-  else if (s) { await api(`/api/posts/${s.dataset.id}/status`, { method: 'PATCH', json: { status: s.dataset.status } }); toast('Post marked ' + s.dataset.status.toLowerCase()); refresh(); }
+  else if (s) { await api(`/api/posts/${s.dataset.id}/status`, { method: 'PATCH', json: { status: s.dataset.status } }); toast('Post marked as done'); refresh(); }
   else if (d && confirm('Delete this post? Its photo and all messages about it will be deleted too.')) { await api('/api/posts/' + d.dataset.del, { method: 'DELETE' }); refresh(); }
   else if (pi) {
     const p = S.posts.find(x => x.id === pi.dataset.id);

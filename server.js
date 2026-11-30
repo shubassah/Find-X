@@ -160,28 +160,52 @@ app.post('/api/posts/:id/messages', auth, wrap(async (req, res) => {
   if (!d.exists || !text) return res.status(400).json({ error: 'Message text is required' });
   if (text.length > 1000) return res.status(400).json({ error: 'Message is too long (max 1000 characters)' });
   const owner = d.data().user_id;
-  let receiver = owner;                     // anyone else always writes to the post owner
+  let receiver = owner, receiverName = d.data().owner;   // anyone else always writes to the post owner
   if (req.user.id === owner) {              // the owner may only reply to someone who messaged them about this post
     const to = req.body.to;
     const prior = to ? await db.collection('messages').where('post_id', '==', d.id).where('sender_id', '==', to).get() : { docs: [] };
     if (!prior.docs.some(m => m.data().receiver_id === owner)) return res.status(400).json({ error: 'You can only reply to someone who contacted you about this post' });
-    receiver = to;
+    receiver = to; receiverName = prior.docs[0].data().sender;
   }
   await db.collection('messages').add({
     post_id: d.id, post_title: d.data().title, sender_id: req.user.id, sender: req.user.name,
-    receiver_id: receiver, text, hidden_for: [], created_at: new Date().toISOString(),
+    receiver_id: receiver, receiver: receiverName || '', text, hidden_for: [], created_at: new Date().toISOString(),
   });
   res.json({ ok: true });
 }));
+
+// Name of a user we only know by id (older messages did not store the receiver's name).
+const nameCache = new Map();
+async function nameOf(uid) {
+  if (nameCache.has(uid)) return nameCache.get(uid);
+  try {
+    const u = await admin.auth().getUser(uid), n = u.displayName || u.email || 'User';
+    nameCache.set(uid, n); return n;
+  } catch { return 'User'; }
+}
+
+// Returns the whole conversation history (oldest first). Each message carries other_id / other_name:
+// the person on the other side of the chat, so the app can group messages into conversations like a messenger.
 app.get('/api/messages', auth, wrap(async (req, res) => {
+  const me = req.user.id;
   const [a, b] = await Promise.all([
-    db.collection('messages').where('sender_id', '==', req.user.id).get(),
-    db.collection('messages').where('receiver_id', '==', req.user.id).get(),
+    db.collection('messages').where('sender_id', '==', me).get(),
+    db.collection('messages').where('receiver_id', '==', me).get(),
   ]);
   const map = new Map();
   [...a.docs, ...b.docs].forEach(d => map.set(d.id, { id: d.id, ...d.data() }));
-  for (const [id, m] of map) if ((m.hidden_for || []).includes(req.user.id)) map.delete(id);   // messages this user deleted
-  res.json([...map.values()].sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 100));
+  for (const [id, m] of map) if ((m.hidden_for || []).includes(me)) map.delete(id);   // messages this user deleted
+  const msgs = [...map.values()].sort((x, y) => x.created_at.localeCompare(y.created_at)).slice(-2000);
+  const names = new Map();                                   // user id -> name, learned from messages they sent
+  msgs.forEach(m => { if (m.sender_id && m.sender) names.set(m.sender_id, m.sender); });
+  const missing = [...new Set(msgs.filter(m => m.sender_id === me && !names.has(m.receiver_id) && !m.receiver).map(m => m.receiver_id))];
+  const looked = new Map(await Promise.all(missing.map(async id => [id, await nameOf(id)])));
+  msgs.forEach(m => {
+    const mine = m.sender_id === me;
+    m.other_id = mine ? m.receiver_id : m.sender_id;
+    m.other_name = mine ? (names.get(m.receiver_id) || m.receiver || looked.get(m.receiver_id) || 'User') : m.sender;
+  });
+  res.json(msgs);
 }));
 
 // Deleting a message hides it for the current user only. The other person still sees it.

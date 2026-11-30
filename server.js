@@ -6,6 +6,10 @@ const db = admin.firestore();
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5e6 } });
 
+// A stray error must never take the whole website down: log it and keep serving.
+process.on('unhandledRejection', e => console.error('Unhandled rejection:', e));
+process.on('uncaughtException', e => console.error('Uncaught exception:', e));
+
 app.set('trust proxy', 1); // Render sits behind a proxy
 const hits = new Map(); // simple per-IP rate limit: 300 API calls / minute
 app.use('/api', (req, res, next) => {
@@ -92,15 +96,74 @@ async function deleteMessagesOf(postId) {
   }
 }
 
+// ---------- open posts, kept in memory ----------
+// Only OPEN posts are ever loaded (finished posts stay in Firestore but are never read).
+// The server keeps them in memory and Firestore sends only what CHANGES (a live listener), so database reads grow with
+// the number of changes, not with the number of visitors, and every server copy stays up to date by itself.
+const open = new Map();                       // id -> post (OPEN posts only)
+let live = false, sortedOpen = null, gen = 0; // live: the listener is running; gen: bumps on every change
+const newestFirst = (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''));
+function changed() { sortedOpen = null; gen++; dropOpenCache(); }
+function watchOpenPosts() {
+  let first = true, stopped = false, stop = () => {};
+  const restart = err => {                       // listener lost or failed: serve from the cached one-off read, try again in 5 s
+    if (stopped) return; stopped = true;
+    console.error('open-posts listener:', err && err.message); live = false; changed();
+    try { stop(); } catch {}
+    setTimeout(watchOpenPosts, 5000);
+  };
+  try {
+    stop = db.collection('posts').where('status', '==', 'OPEN').onSnapshot(snap => {
+      if (stopped) return;
+      try {
+        if (first) { open.clear(); first = false; }  // a fresh start (or a restart after an error) begins from the full list
+        snap.docChanges().forEach(c => c.type === 'removed' ? open.delete(c.doc.id) : open.set(c.doc.id, toPost(c.doc)));
+        live = true; changed();
+      } catch (e) { restart(e); }                    // never let one bad document stop the server
+    }, restart);
+  } catch (e) { restart(e); }
+}
+// the same-instance writes are applied straight away, so a user sees their own change without waiting for the listener
+const localSet = p => { open.set(p.id, p); changed(); };
+const localDel = id => { open.delete(id); changed(); };
+
+// Fallback (only used while the listener is not running): one read of all OPEN posts shared for 30 s.
+const CACHE_MS = 30000;
+let openCache = null, openAt = 0, openLoad = null, openVer = 0;
+function readOpenOnce() {
+  if (openCache && Date.now() - openAt < CACHE_MS) return Promise.resolve(openCache);
+  if (openLoad) return openLoad;
+  const v = openVer;
+  const p = db.collection('posts').where('status', '==', 'OPEN').get().then(snap => {
+    const list = snap.docs.map(toPost).sort(newestFirst);
+    if (v === openVer) { openCache = list; openAt = Date.now(); }
+    return list;
+  }).finally(() => { if (openLoad === p) openLoad = null; });
+  return (openLoad = p);
+}
+function dropOpenCache() { openVer++; openCache = null; openLoad = null; }
+
+// the open posts, newest first (callers must not modify the returned list)
+async function openPosts() {
+  if (!live) return readOpenOnce();
+  return sortedOpen || (sortedOpen = [...open.values()].sort(newestFirst));
+}
+// the best matches (score 40 or more, up to 10) for one post, taken from a list of open posts
+const matchesFor = (post, list) => list.filter(p => p.type !== post.type && p.user_id !== post.user_id)
+  .map(p => ({ ...p, score: score(post, p), distance: km(post, p) }))
+  .filter(p => p.score >= 40).sort((a, b) => b.score - a.score).slice(0, 10);
+const matchMemo = new Map(); let memoGen = -1;   // finished "Matched for you" lists, valid until any post changes
+watchOpenPosts();
+
 // ---------- posts (Firestore collection: posts) ----------
 app.get('/api/posts', wrap(async (req, res) => {
   const { type, category, q, lat, lng, radius, mine } = req.query;
-  let snap;
+  let list;
   if (mine) {
     let u; try { u = await verify(req); } catch { return res.json([]); }
-    snap = await db.collection('posts').where('user_id', '==', u.id).get();
-  } else snap = await db.collection('posts').where('status', '==', 'OPEN').get();
-  let out = snap.docs.map(toPost).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    list = (await openPosts()).filter(p => p.user_id === u.id);
+  } else list = await openPosts();
+  let out = list;
   if (type) out = out.filter(p => p.type === type);
   if (category) out = out.filter(p => p.category === category);
   if (q) out = out.filter(p => (p.title + ' ' + p.description).toLowerCase().includes(q.toLowerCase()));
@@ -123,6 +186,7 @@ app.post('/api/posts', auth, upload.single('image'), wrap(async (req, res) => {
     status: 'OPEN', created_at: new Date().toISOString(),
   };
   const ref = await db.collection('posts').add(post);
+  localSet({ id: ref.id, ...post });
   res.json({ id: ref.id, ...post });
 }));
 async function ownPost(req, res) {
@@ -133,23 +197,36 @@ async function ownPost(req, res) {
 app.patch('/api/posts/:id/status', auth, wrap(async (req, res) => {
   if (!['OPEN', 'RESOLVED', 'UNAVAILABLE', 'COMPLETED'].includes(req.body.status)) return res.status(400).json({ error: 'Invalid status' });
   const ref = await ownPost(req, res); if (!ref) return;
-  await ref.update({ status: req.body.status }); res.json({ ok: true });
+  await ref.update({ status: req.body.status });
+  if (req.body.status === 'OPEN') localSet(toPost(await ref.get())); else localDel(ref.id);
+  res.json({ ok: true });
 }));
 app.delete('/api/posts/:id', auth, wrap(async (req, res) => {
   const ref = await ownPost(req, res); if (!ref) return;
   const post = (await ref.get()).data();
   await deleteImage(post.image_url);        // remove the photo from storage
   await deleteMessagesOf(ref.id);           // remove all messages about this post
-  await ref.delete(); res.json({ ok: true });
+  await ref.delete(); localDel(ref.id); res.json({ ok: true });
 }));
 app.get('/api/posts/:id/matches', wrap(async (req, res) => {
-  const d = await db.collection('posts').doc(req.params.id).get();
-  if (!d.exists) return res.status(404).json({ error: 'Not found' });
-  const post = toPost(d);
-  const snap = await db.collection('posts').where('status', '==', 'OPEN').get();
-  const out = snap.docs.map(toPost).filter(p => p.type !== post.type && p.user_id !== post.user_id)
-    .map(p => ({ ...p, score: score(post, p), distance: km(post, p) }))
-    .filter(p => p.score >= 40).sort((a, b) => b.score - a.score).slice(0, 10);
+  const list = await openPosts();
+  let post = list.find(p => p.id === req.params.id);
+  if (!post) {                                            // not an open post: read just that one
+    const d = await db.collection('posts').doc(req.params.id).get();
+    if (!d.exists) return res.status(404).json({ error: 'Not found' });
+    post = toPost(d);
+  }
+  res.json(matchesFor(post, list));
+}));
+// "Matched for you": matches for all of the user's open posts in one request (the open posts are loaded once and reused).
+app.get('/api/matches', wrap(async (req, res) => {
+  let u; try { u = await verify(req); } catch { return res.json([]); }
+  const list = await openPosts();
+  if (live) { if (memoGen !== gen) { matchMemo.clear(); memoGen = gen; } if (matchMemo.has(u.id)) return res.json(matchMemo.get(u.id)); }
+  const mine = list.filter(p => p.user_id === u.id).slice(0, 10), seen = new Set();
+  const out = mine.flatMap(x => matchesFor(x, list).map(y => ({ ...y, for_title: x.title })))
+    .filter(m => !seen.has(m.id) && seen.add(m.id)).sort((a, b) => b.score - a.score);
+  if (live && memoGen === gen) matchMemo.set(u.id, out);
   res.json(out);
 }));
 
@@ -207,6 +284,15 @@ app.get('/api/messages', auth, wrap(async (req, res) => {
   });
   res.json(msgs);
 }));
+
+// Cheap "anything new?" check used every 20 s: Firestore counts the user's received messages for about 1 read in total,
+// instead of the app re-reading the whole inbox each time. The app loads the inbox only when this number changes.
+app.get('/api/messages/count', auth, async (req, res) => {
+  try {
+    const s = await db.collection('messages').where('receiver_id', '==', req.user.id).count().get();
+    res.json({ n: s.data().count });
+  } catch (e) { console.error(e); res.json({ n: null }); }   // n: null makes the app fall back to loading the inbox
+});
 
 // Deleting a message hides it for the current user only. The other person still sees it.
 // Once both people have deleted it, the record itself is removed.

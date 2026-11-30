@@ -274,7 +274,7 @@ function renderAll() {
 // ---------- actions ----------
 document.addEventListener('click', async e => {
   const dm = e.target.closest('[data-delmsg]');
-  if (dm) { if (confirm('Delete this message for both of you?')) { await api('/api/messages/' + dm.dataset.delmsg, { method: 'DELETE' }); loadInbox(); } return; }
+  if (dm) { if (confirm('Delete this message from your inbox? The other person will still see it.')) { await api('/api/messages/' + dm.dataset.delmsg, { method: 'DELETE' }); loadInbox(); } return; }
   const c = e.target.closest('[data-contact]'), s = e.target.closest('[data-status]'), d = e.target.closest('[data-del]'), pi = e.target.closest('.post-item');
   if (c) { if (needLogin()) return; S.msgTo = { post: c.dataset.contact, to: c.dataset.to }; $('#msg-title').textContent = 'Re: ' + c.dataset.title; $('#msg-text').value = ''; open('#msg-modal'); }
   else if (s) { await api(`/api/posts/${s.dataset.id}/status`, { method: 'PATCH', json: { status: s.dataset.status } }); toast('Post marked ' + s.dataset.status.toLowerCase()); refresh(); }
